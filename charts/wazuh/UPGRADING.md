@@ -1,5 +1,107 @@
 # Upgrading
 
+## 2.5.6 → 2.6.0
+
+The agent DaemonSet moves from `kinseii/wazuh-agent:4.14.1` to the official
+[`wazuh/wazuh-agent`](https://hub.docker.com/r/wazuh/wazuh-agent) image. The manager, indexer and
+dashboard are not affected. If you set `agent.enabled: false`, nothing changes for you.
+
+### Before upgrading
+
+- **Do not use `helm upgrade --reuse-values`** with the agent enabled. It keeps the previous agent
+  image and defaults, so rendering fails. Use `--reset-then-reuse-values` (Helm 3.14+), which keeps
+  only your own overrides, or pass your values with `-f`.
+- **Move `agent.apiCred` values to `wazuh.apiCred` if you run the dashboard or the manager master with
+  `wazuh.enabled: false`.** The `wazuh-api-cred` Secret they read is now always filled from
+  `wazuh.apiCred`. If you created that Secret yourself, set
+  `wazuh.apiCred.existingSecret: wazuh-api-cred`, or Helm refuses to take it over.
+- **Remove `agent.images` overrides** that point to `kinseii/wazuh-agent` or `opennix/wazuh-agent`:
+  the DaemonSet no longer sets the variables those images need. The agent must not be newer
+  than the manager: if your manager runs a version older than 4.14.11, set `agent.images.tag` to
+  that version.
+- **Open the enrollment port.** Agents enroll through authd on `agent.joinManager.managerHost`, port
+  `agent.joinManager.registrationPort`, instead of the manager API (55000). An empty port follows the
+  `registration` port of `wazuh.master.service.ports`, or is 1515 when `managerHost` is set.
+- **Check `agent.volumeMounts` overrides.** Rendering fails if one mounts over `/run` or `/var/run`,
+  as the previous default did. The image keeps its supervision state there, with a copy of its
+  environment that includes the enrollment password. The default is now `/host/var/run`, read-only.
+- **Check that the groups in `agent.joinManager.wazuh.group` exist** on the manager, which otherwise
+  refuses the enrollment.
+- **Remove an `agent.livenessProbe` on port 5000.** The image serves no HTTP endpoint. The default
+  probe now runs `wazuh-control status`. Helm merges maps, so to use another probe type also set
+  `agent.livenessProbe.exec: null`, and to disable the probe set `agent.livenessProbe: null`.
+- **Move a nested `agent.podAnnotations.annotations`** up one level, if you used it to work around
+  `agent.podAnnotations` not being rendered as annotations.
+
+`agent.apiCred`, `agent.service`, `agent.joinManager.apiPort` and `agent.joinManager.scheme` are
+still accepted but ignored. The agent Service is removed, and so is the `wazuh-api-cred` Secret in
+releases that run only agents.
+
+### Existing agents have to enroll again
+
+The previous image kept no key on the node, so each agent enrolls again under the same name. With the
+default `wazuh.authd.force` settings the manager refuses that (`Duplicate agent name`) until the old
+entry has been disconnected for 1h. The agents keep retrying and connect after that. To avoid the
+gap, delete the old agents from the manager once their pods have stopped, or lower
+`wazuh.authd.force.disconnectedTime.value` and `wazuh.authd.force.afterRegistrationTime` for the
+duration of the upgrade.
+
+This happens once: `client.keys` is now kept on each node, in the root-only directory `keys` under
+`agent.persistence.hostPath` (`/var/lib/wazuh-agent/<namespace>/<fullname>` by default). If you set
+that path yourself, use a different one for each release. While that key exists, a change of `agent.namePrefix` or
+`agent.joinManager.wazuh.group` does not reach the manager; change the agent's group there, or delete
+the file and restart the pod to enroll again.
+
+If the manager no longer knows an agent, because it was removed there or the manager lost its data,
+the agent requests a new key after a few failed connections. The stored key needs no cleanup, unless
+your `agent.ossecConf` disables `<enrollment>`.
+
+### Different agent defaults
+
+The agent now runs with the `ossec.conf` of the official image. Compared to the previous one, it:
+
+- does not read `/var/log/syslog`, `auth.log`, `kern.log`, `dpkg.log` or `/var/log/*.log`;
+- runs the file integrity scan every 12 hours instead of every 15 minutes, without realtime
+  monitoring of `/etc` and `/home`;
+- does not run `df -P`;
+- does not enable the Docker listener, whose Python module is not in the image;
+- reports the profile `amzn, amzn2023`, so `<agent_config profile="...">` blocks for the previous
+  profiles (`ubuntu`, `centos`...) no longer match;
+- does not accept remote commands. To allow them again, set
+  `agent.localInternalOptions: "wazuh_command.remote_commands=1"`.
+
+These paths are inside the container. As before, the node's files are mounted under `/host`, and
+monitoring them needs a configuration that names those paths. Set it centrally through
+`wazuh.agentGroupConf`, or replace the whole file with `agent.ossecConf`.
+
+### Agents only
+
+To run agents in a cluster that reports to a manager elsewhere, create a Secret with the enrollment
+password in the key `authd.pass`, and disable everything else (`wazuh.enabled` alone leaves the
+manager StatefulSets in place):
+
+```yaml
+wazuh:
+  enabled: false
+  master:
+    enabled: false
+  worker:
+    enabled: false
+  authd:
+    existingSecret: wazuh-authd-pass
+indexer:
+  enabled: false
+dashboard:
+  enabled: false
+certificates:
+  enabled: false
+agent:
+  namePrefix: my-cluster-
+  joinManager:
+    managerHost: wazuh-registration.example.com
+    workerHost: wazuh-events.example.com
+```
+
 ## 2.5.5 → 2.5.6
 
 The default manager, indexer and dashboard images move from Wazuh 4.14.10 to

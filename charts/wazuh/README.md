@@ -1,6 +1,6 @@
 # wazuh
 
-![Version: 2.5.6](https://img.shields.io/badge/Version-2.5.6-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 4.14.11](https://img.shields.io/badge/AppVersion-4.14.11-informational?style=flat-square)
+![Version: 2.6.0](https://img.shields.io/badge/Version-2.6.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 4.14.11](https://img.shields.io/badge/AppVersion-4.14.11-informational?style=flat-square)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/wazuh-helm-morgoved)](https://artifacthub.io/packages/search?repo=wazuh-helm-morgoved)
 ## Introduction
 
@@ -716,16 +716,20 @@ probes, `annotations`, `extraSpec.*`...) and the `cert-manager` sub-chart values
 | `agent.debug.enabled`                                  | Enable debug mode for the agent.                                                                                  | `false`                                |
 | `agent.debug.level`                                    | Run the agent processes in debug mode.                                                                            | `1`                                    |
 | `agent.debug.modules`                                  | List of agent processes for which debugging is enabled.                                                           | `["agent","wazuh_modules"]`            |
-| `agent.service.port`                                   | Port for the service.                                                                                             | `5000`                                 |
-| `agent.service.type`                                   | Type of the created service.                                                                                      | `ClusterIP`                            |
-| `agent.service.annotations`                            | Annotations of the created service.                                                                               | `{}`                                   |
-| `agent.service.nodePort`                               | Node port of the service, only used when type is NodePort.                                                        | `nil`                                  |
+| `agent.localInternalOptions`                           | Extra lines for the agent's local_internal_options.conf.                                                          | `""`                                   |
+| `agent.ossecConf`                                      | Full ossec.conf for the agent. If empty, the one in the image is used.                                            | `""`                                   |
+| `agent.persistence.enabled`                            | Keep the agent's enrollment key (client.keys) on the node.                                                        | `true`                                 |
+| `agent.persistence.hostPath`                           | Directory on the node that holds the key, unique per release.                                                     | `""`                                   |
+| `agent.service.port`                                   | Deprecated and ignored: the agent image serves no HTTP endpoint.                                                  | `5000`                                 |
+| `agent.service.type`                                   | Deprecated and ignored.                                                                                           | `ClusterIP`                            |
+| `agent.service.annotations`                            | Deprecated and ignored.                                                                                           | `{}`                                   |
+| `agent.service.nodePort`                               | Deprecated and ignored.                                                                                           | `nil`                                  |
 | `agent.labels`                                         | Extra labels for the agent.                                                                                       | `{}`                                   |
 | `agent.annotations`                                    | Extra annotations for the agent.                                                                                  | `{}`                                   |
 | `agent.podAnnotations`                                 | Extra annotations for the agent.                                                                                  | `{}`                                   |
 | `agent.extraPodLabels`                                 | Extra labels to add to the agent pods.                                                                            | `{}`                                   |
-| `agent.images.repository`                              | Repository                                                                                                        | `kinseii/wazuh-agent`                  |
-| `agent.images.tag`                                     | Tag                                                                                                               | `4.14.1`                               |
+| `agent.images.repository`                              | Repository                                                                                                        | `wazuh/wazuh-agent`                    |
+| `agent.images.tag`                                     | Tag. The agent must not be newer than the manager.                                                                | `4.14.11`                              |
 | `agent.images.pullPolicy`                              | Pull Policy                                                                                                       | `IfNotPresent`                         |
 | `agent.podSecurityContext`                             | Additional capabilities.                                                                                          | `{}`                                   |
 | `agent.nodeSelector`                                   | nodeSelector                                                                                                      | `{}`                                   |

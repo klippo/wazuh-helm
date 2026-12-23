@@ -3,11 +3,29 @@ name: wazuh
 description: Wazuh is a free and open source security platform that unifies XDR and SIEM protection for endpoints and cloud workloads.
 type: application
 appVersion: 4.14.11
-version: 2.5.6
+version: 2.6.0
 annotations:
   artifacthub.io/prerelease: "false"
   artifacthub.io/category: security
   artifacthub.io/changes: |
+    - kind: changed
+      description: "The agent DaemonSet runs the official wazuh/wazuh-agent image instead of kinseii/wazuh-agent (see UPGRADING.md)"
+    - kind: changed
+      description: "Agents enroll through authd (port 1515) and no longer need the manager API or its credentials"
+    - kind: added
+      description: "agent.persistence keeps the agent's enrollment key on the node, so a recreated pod reconnects as the same agent"
+    - kind: added
+      description: "agent.ossecConf, agent.localInternalOptions and agent.joinManager.registrationPort"
+    - kind: added
+      description: "Default liveness probe for the agent, based on wazuh-control status"
+    - kind: deprecated
+      description: "agent.apiCred, agent.service, agent.joinManager.apiPort and agent.joinManager.scheme are accepted but ignored"
+    - kind: removed
+      description: "The agent Service, and the wazuh-api-cred Secret in releases that run only agents"
+    - kind: security
+      description: "The agent no longer mounts the host's /run at /var/run; it is available read-only at /host/var/run"
+    - kind: fixed
+      description: "agent.podAnnotations are rendered as pod annotations, and agent.debug applies from the agent's first start"
     - kind: changed
       description: "Update Wazuh manager, indexer and dashboard images to 4.14.11"
     - kind: removed

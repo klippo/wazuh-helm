@@ -1169,10 +1169,27 @@ agent:
       - agent
       - wazuh_modules
 
-  ## @param agent.service.port Port for the service.
-  ## @param agent.service.type Type of the created service.
-  ## @param agent.service.annotations Annotations of the created service.
-  ## @param agent.service.nodePort Node port of the service, only used when type is NodePort.
+  ## @param agent.localInternalOptions Extra lines for the agent's local_internal_options.conf.
+  localInternalOptions: ""
+
+  ## The image fills in the placeholders CHANGE_MANAGER_IP, CHANGE_MANAGER_PORT, CHANGE_ENROLL_IP,
+  ## CHANGE_ENROLL_PORT, CHANGE_AGENT_NAME and CHANGE_AGENT_GROUP, so keep them in your file.
+  ## @param agent.ossecConf Full ossec.conf for the agent. If empty, the one in the image is used.
+  ossecConf: ""
+
+  ## Without it, a recreated pod has to enroll again under a name the manager already knows, which
+  ## the manager refuses until wazuh.authd.force allows it (1h by default).
+  ## @param agent.persistence.enabled Keep the agent's enrollment key (client.keys) on the node.
+  ## If hostPath is empty, it is /var/lib/wazuh-agent/NAMESPACE/FULLNAME.
+  ## @param agent.persistence.hostPath Directory on the node that holds the key, unique per release.
+  persistence:
+    enabled: true
+    hostPath: ""
+
+  ## @param agent.service.port Deprecated and ignored: the agent image serves no HTTP endpoint.
+  ## @param agent.service.type Deprecated and ignored.
+  ## @param agent.service.annotations Deprecated and ignored.
+  ## @param agent.service.nodePort Deprecated and ignored.
   service:
     port: 5000
     type: ClusterIP
@@ -1192,11 +1209,11 @@ agent:
   extraPodLabels: {} # @schema additionalProperties: true; skipProperties: true
 
   ## @param agent.images.repository Repository
-  ## @param agent.images.tag Tag
+  ## @param agent.images.tag Tag. The agent must not be newer than the manager.
   ## @param agent.images.pullPolicy Pull Policy
   images:
-    repository: kinseii/wazuh-agent
-    tag: "4.14.1"
+    repository: wazuh/wazuh-agent
+    tag: "4.14.11"
     pullPolicy: IfNotPresent
 
   ## @param agent.podSecurityContext Additional capabilities.
@@ -1232,22 +1249,36 @@ agent:
 
   ## @skip agent.joinManager
   joinManager:
+    ## Enrollment (authd) host and port. An empty port follows the registration port of
+    ## wazuh.master.service.ports, or is 1515 when managerHost is set.
     managerHost: ""
-    apiPort: "55000"
-    agentsEvents: "1514"
+    registrationPort: "" # @schema type: [string, integer]
+    ## Agent events host and port.
     workerHost: ""
-    scheme: https
+    agentsEvents: "1514"
+    ## Deprecated and ignored: the agent no longer uses the manager API.
+    apiPort: ""
+    scheme: ""
+    ## Comma-separated groups. They must exist on the manager, which otherwise refuses the enrollment.
     wazuh:
       group: default
 
+  ## Deprecated and ignored: the agent no longer uses the manager API. Its credentials are in wazuh.apiCred.
   ## @skip agent.apiCred
   apiCred:
     existingSecret: ""
-    username: "wazuh-wui"
-    password: "MyS3cr37P450r.*-"
+    username: ""
+    password: ""
 
+  ## Set it to null to disable the probe: Helm merges an empty map with this default.
   ## @skip agent.livenessProbe
-  livenessProbe: {} # @schema additionalProperties: true; skipProperties: true
+  livenessProbe: # @schema additionalProperties: true; skipProperties: true
+    exec:
+      command: ["/var/ossec/bin/wazuh-control", "status"]
+    initialDelaySeconds: 60
+    periodSeconds: 60
+    timeoutSeconds: 15
+    failureThreshold: 3
 
   ## @skip agent.volumes
   volumes:
@@ -1263,7 +1294,7 @@ agent:
 
   ## @skip agent.volumeMounts
   volumeMounts:
-    - {mountPath: /var/run, name: var-run} # @schema additionalProperties: true; skipProperties: true
+    - {mountPath: /host/var/run, name: var-run, readOnly: true} # @schema additionalProperties: true; skipProperties: true
     - {mountPath: /host/dev, name: dev} # @schema additionalProperties: true; skipProperties: true
     - {mountPath: /host/sys, name: sys, readOnly: true} # @schema additionalProperties: true; skipProperties: true
     - {mountPath: /host/proc, name: proc, readOnly: true} # @schema additionalProperties: true; skipProperties: true

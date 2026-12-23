@@ -811,6 +811,142 @@ assert_not_contains "master does not mount api-tls with wazuh.api=null" "$out" "
 out=$(render_only "$MASTER_NETPOL" --set wazuh.api=null)
 assert_not_contains "no Gateway rule with wazuh.api=null" "$out" "Gateway data plane"
 
+echo "== agent: official image, authd enrollment =="
+AGENT_DS=templates/agent/daemonset.yaml
+AGENT_CM=templates/agent/configmap.yaml
+agent_container() { yq '.spec.template.spec.containers[] | select(.name == "wazuh-agent") | '"$1" <<<"$out"; }
+agent_env() { agent_container ".env[] | select(.name == \"$1\") | .value"; }
+out=$(render_only "$AGENT_DS" --set agent.namePrefix=prod- --set agent.joinManager.managerHost=enroll.example.com \
+  --set agent.joinManager.workerHost=events.example.com --set-string agent.joinManager.registrationPort=2515 \
+  --set-string agent.joinManager.agentsEvents=2514 --set 'agent.joinManager.wazuh.group=a\,b' \
+  --set agent.podAnnotations.foo=bar)
+assert_eq "agent uses the default server version" "$(agent_container .image)" "wazuh/wazuh-agent:$app_version"
+assert_eq "init container uses the agent image" \
+  "$(yq '.spec.template.spec.initContainers[0].image' <<<"$out")" "wazuh/wazuh-agent:$app_version"
+assert_eq "agent name is the prefixed node name" "$(agent_env WAZUH_AGENT_NAME)" 'prod-$(K8S_NODE_NAME)'
+assert_eq "agent groups" "$(agent_env WAZUH_AGENT_GROUP)" "a,b"
+assert_eq "events host" "$(agent_env WAZUH_MANAGER_SERVER)" "events.example.com"
+assert_eq "events port" "$(agent_env WAZUH_MANAGER_PORT)" "2514"
+assert_eq "enrollment host" "$(agent_env WAZUH_REGISTRATION_SERVER)" "enroll.example.com"
+assert_eq "enrollment port" "$(agent_env WAZUH_REGISTRATION_PORT)" "2515"
+assert_not_contains "agent does not use the manager API" "$out" "JOIN_MANAGER"
+assert_not_contains "agent does not read the API credentials" "$out" "wazuh-api-cred"
+assert_eq "podAnnotations are pod annotations" "$(yq '.spec.template.metadata.annotations.foo' <<<"$out")" "bar"
+assert_eq "default liveness probe checks the agent daemons" \
+  "$(agent_container '.livenessProbe.exec.command | join(" ")')" "/var/ossec/bin/wazuh-control status"
+assert_eq "host /var/run is mounted under /host" \
+  "$(agent_container '.volumeMounts[] | select(.name == "var-run") | .mountPath')" "/host/var/run"
+out=$(render_only "$AGENT_DS" --set agent.livenessProbe=null)
+assert_not_contains "a null livenessProbe disables the probe" "$out" "livenessProbe"
+out=$(render_only "$AGENT_DS" --set agent.images.tag=4.14.10)
+assert_eq "agent image tag override" "$(agent_container .image)" "wazuh/wazuh-agent:4.14.10"
+out=$(render_only "$AGENT_DS" --set agent.securityContext.runAsUser=1000 --set agent.securityContext.runAsNonRoot=true)
+init_context() { yq '.spec.template.spec.initContainers[0].securityContext.'"$1" <<<"$out"; }
+assert_eq "init container stays root" "$(init_context runAsUser) $(init_context runAsNonRoot)" "0 false"
+assert_eq "init container keeps the other securityContext fields" "$(init_context privileged)" "true"
+assert_eq "agent securityContext is not changed" "$(agent_container .securityContext.runAsUser)" "1000"
+for path in /run /var/run /var/run/; do
+  expect_failure "mounting over $path is refused" render_only "$AGENT_DS" \
+    --set "agent.volumeMounts[0].name=var-run" --set "agent.volumeMounts[0].mountPath=$path"
+done
+
+echo "== agent: enrollment follows the manager =="
+agent_password() { agent_container ".env[] | select(.name == \"WAZUH_REGISTRATION_PASSWORD\") | .valueFrom.secretKeyRef.$1"; }
+out=$(render_only "$AGENT_DS")
+assert_eq "default enrollment port" "$(agent_env WAZUH_REGISTRATION_PORT)" "1515"
+assert_eq "default password Secret is required" "$(agent_password optional)" "null"
+out=$(render_only "$AGENT_DS" --set wazuh.authd.enabled=false --set wazuh.authd.existingSecret=mine)
+assert_eq "authd.enabled=false still passes the password the manager requires" "$(agent_password name)" "mine"
+assert_eq "authd.enabled=false tolerates a missing password Secret" "$(agent_password optional)" "true"
+REG_PORT=(--set 'wazuh.master.service.ports[0].name=registration' --set 'wazuh.master.service.ports[0].port=2515')
+out=$(render_only "$AGENT_DS" "${REG_PORT[@]}")
+assert_eq "enrollment port follows the master Service" "$(agent_env WAZUH_REGISTRATION_PORT)" "2515"
+out=$(render_only "$AGENT_DS" "${REG_PORT[@]}" --set-string agent.joinManager.registrationPort=3515)
+assert_eq "registrationPort overrides the master Service" "$(agent_env WAZUH_REGISTRATION_PORT)" "3515"
+out=$(render_only "$AGENT_DS" --set agent.joinManager.registrationPort=4515)
+assert_eq "registrationPort may be an integer" "$(agent_env WAZUH_REGISTRATION_PORT)" "4515"
+out=$(render_only "$AGENT_DS" "${REG_PORT[@]}" --set agent.joinManager.managerHost=enroll.example.com)
+assert_eq "an external managerHost ignores the master Service" "$(agent_env WAZUH_REGISTRATION_PORT)" "1515"
+
+echo "== agent: --reuse-values from a chart with the previous agent image =="
+OLD_AGENT=(--set agent.persistence=null --set agent.images.repository=kinseii/wazuh-agent --set agent.images.tag=4.14.1
+  --set 'agent.volumeMounts[0].name=var-run' --set 'agent.volumeMounts[0].mountPath=/var/run')
+expect_failure "reused agent defaults are refused" render "${OLD_AGENT[@]}"
+assert_contains "the error names the flag to use" "$(render "${OLD_AGENT[@]}" 2>&1)" "--reset-then-reuse-values"
+expect_success "reused values render with the agent disabled" render "${OLD_AGENT[@]}" --set agent.enabled=false
+
+echo "== agent: persistence and init containers =="
+out=$(render_only "$AGENT_DS" --set agent.persistence.hostPath=/data/agent)
+assert_eq "only client.keys is persisted" \
+  "$(agent_container '.volumeMounts[] | select(.name == "agent-state") | .mountPath')" "/var/ossec/etc/client.keys"
+assert_contains "persistence hostPath" "$out" "path: /data/agent"
+init_names() { yq '[.spec.template.spec.initContainers[].name] | join(" ")' <<<"$out"; }
+EXTRA_INIT=(--set 'agent.extraSpec.pod.initContainers[0].name=mine' --set agent.extraSpec.pod.priorityClassName=high)
+out=$(render_only "$AGENT_DS" "${EXTRA_INIT[@]}")
+assert_eq "extraSpec.pod init containers are kept" "$(init_names)" "prepare-client-keys mine"
+assert_eq "other extraSpec.pod fields are kept" "$(yq '.spec.template.spec.priorityClassName' <<<"$out")" "high"
+out=$(render_only "$AGENT_DS" "${EXTRA_INIT[@]}" --set agent.persistence.enabled=false)
+assert_eq "extraSpec.pod init containers without persistence" "$(init_names)" "mine"
+out=$(render_only "$AGENT_DS" --set agent.persistence.enabled=false)
+assert_not_contains "no init container without persistence" "$out" "initContainers"
+assert_not_contains "no state volume without persistence" "$out" "agent-state"
+
+echo "== agent: the enrollment key is private to the release and to root =="
+state_path() { yq '.spec.template.spec.volumes[] | select(.name == "agent-state") | .hostPath.path' <<<"$out"; }
+out=$(render_only "$AGENT_DS" --namespace wazuh-a --set fullnameOverride=one)
+assert_eq "default hostPath is unique per release" "$(state_path)" "/var/lib/wazuh-agent/wazuh-a/one"
+assert_eq "the key is mounted from the private directory" \
+  "$(agent_container '.volumeMounts[] | select(.name == "agent-state") | .subPath')" "keys/client.keys"
+prepare=$(yq '.spec.template.spec.initContainers[0].command[2]' <<<"$out")
+assert_contains "the key directory belongs to root" "$prepare" "chown root:root /state/keys"
+assert_contains "the key directory is closed to other accounts" "$prepare" "chmod 700 /state/keys"
+out=$(render_only "$AGENT_DS" --set agent.persistence.hostPath=/data/agent)
+assert_eq "hostPath override is used as is" "$(state_path)" "/data/agent"
+out=$(render_only "$AGENT_DS" --set agent.extraSpec.pod=null)
+assert_eq "a null extraSpec.pod is ignored" "$(init_names)" "prepare-client-keys"
+
+echo "== agent: configuration files =="
+out=$(render_only "$AGENT_DS")
+assert_not_contains "the ossec.conf of the image is used by default" "$out" "/wazuh-config-mount/etc/ossec.conf"
+default_checksum=$(yq '.spec.template.metadata.annotations."checksum/config"' <<<"$out")
+AGENT_CONF=(--set agent.ossecConf='<ossec_config/>' --set agent.localInternalOptions=wazuh_command.remote_commands=1)
+out=$(render_only "$AGENT_DS" "${AGENT_CONF[@]}")
+assert_contains "ossecConf is mounted" "$out" "/wazuh-config-mount/etc/ossec.conf"
+assert_eq "a configuration change rolls the agents" \
+  "$([ "$(yq '.spec.template.metadata.annotations."checksum/config"' <<<"$out")" != "$default_checksum" ] && echo yes)" "yes"
+out=$(render_only "$AGENT_CM" "${AGENT_CONF[@]}" --set agent.debug.enabled=true)
+assert_eq "ossec.conf content" "$(yq '.data."ossec.conf"' <<<"$out")" "<ossec_config/>"
+assert_eq "local_internal_options.conf content" \
+  "$(yq '.data."local_internal_options.conf"' <<<"$out" | grep -v '^$' | paste -sd' ')" \
+  "agent.debug=1 wazuh_modules.debug=1 wazuh_command.remote_commands=1"
+
+echo "== agent: configuration files may start with an indented line =="
+INDENTED=$'  <ossec_config>\n    <x/>\n</ossec_config>'
+out=$(render_only "$AGENT_CM" --set-string agent.ossecConf="$INDENTED" --set-string agent.localInternalOptions=$'  a.debug=1\nb.debug=2')
+assert_eq "indented ossec.conf is kept as is" "$(yq '.data."ossec.conf"' <<<"$out")" "$INDENTED"
+assert_contains "indented local_internal_options.conf renders" \
+  "$(yq '.data."local_internal_options.conf"' <<<"$out")" $'b.debug=2'
+
+echo "== API credentials Secret with wazuh.enabled=false =="
+api_cred() { yq -N 'select(.kind == "Secret" and .metadata.name == "wazuh-api-cred") | .data.API_USERNAME | @base64d' <<<"$out"; }
+CRED=(--set wazuh.enabled=false --set wazuh.apiCred.username=me)
+out=$(render "${CRED[@]}" --set wazuh.master.enabled=false)
+assert_eq "created for the dashboard" "$(api_cred)" "me"
+out=$(render "${CRED[@]}" --set dashboard.enabled=false)
+assert_eq "created for the master" "$(api_cred)" "me"
+out=$(render "${CRED[@]}" --set wazuh.apiCred.existingSecret=mine)
+assert_eq "not created with an existing Secret" "$(api_cred)" ""
+
+echo "== agents only =="
+out=$(render --set wazuh.enabled=false --set wazuh.master.enabled=false --set wazuh.worker.enabled=false \
+  --set indexer.enabled=false --set dashboard.enabled=false --set certificates.enabled=false \
+  --set agent.apiCred.username=ignored --set agent.service.port=1234 --set agent.joinManager.scheme=http)
+assert_eq "only the DaemonSet and its ConfigMap, no Service or API credentials Secret" \
+  "$(yq -N 'select(.kind) | .kind' <<<"$out" | sort | paste -sd' ')" "ConfigMap DaemonSet"
+out=$(render)
+assert_eq "no agent Service next to the manager" \
+  "$(yq -N 'select(.kind == "Service") | .metadata.name' <<<"$out" | grep -c agent)" "0"
+
 echo
 echo "==================================="
 echo "PASS: $pass  FAIL: $fail"

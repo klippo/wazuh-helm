@@ -108,6 +108,12 @@
             "managerHost": {
               "type": "string"
             },
+            "registrationPort": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
             "scheme": {
               "type": "string"
             },
@@ -134,12 +140,30 @@
           "type": "object",
           "additionalProperties": true
         },
+        "localInternalOptions": {
+          "type": "string"
+        },
         "namePrefix": {
           "type": "string"
         },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": true
+        },
+        "ossecConf": {
+          "type": "string"
+        },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "hostPath": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "podAnnotations": {
           "type": "object",

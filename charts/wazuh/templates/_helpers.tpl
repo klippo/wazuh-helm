@@ -340,6 +340,20 @@ chart without wazuh.rulesetReload have no such block: treat it as disabled.
 {{- if and .Values.wazuh.enabled (dig "rulesetReload" "enabled" false .Values.wazuh) }}true{{- end }}
 {{- end }}
 
+{{/* An external managerHost says nothing about its port, so only the in-chart manager is looked up. */}}
+{{- define "wazuh.agent.registrationPort" -}}
+{{- $join := .Values.agent.joinManager -}}
+{{- $port := "1515" -}}
+{{- if not $join.managerHost -}}
+{{- range .Values.wazuh.master.service.ports -}}
+{{- if eq .name "registration" -}}
+{{- $port = toString .port -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $join.registrationPort | default $port -}}
+{{- end -}}
+
 {{/* wazuh.api may be absent (release values from a chart without it, --reuse-values): absent is off. */}}
 {{- define "wazuh.api.gateway.enabled" -}}
 {{- if dig "gateway" "enabled" false (.Values.wazuh.api | default dict) -}}true{{- end -}}

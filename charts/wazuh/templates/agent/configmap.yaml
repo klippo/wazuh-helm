@@ -7,10 +7,17 @@ metadata:
   labels:
     app: {{ include "wazuh.indexer.fullname" . }}-agent
 data:
-  local_internal_options.conf: |
+  local_internal_options.conf: |2
     {{- if .Values.agent.debug.enabled }}
     {{- range .Values.agent.debug.modules }}
     {{ . }}.debug={{ $.Values.agent.debug.level }}
     {{- end }}
     {{- end }}
+    {{- with .Values.agent.localInternalOptions }}
+    {{- . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.agent.ossecConf }}
+  ossec.conf: |2
+    {{- . | nindent 4 }}
+  {{- end }}
 {{- end }}
